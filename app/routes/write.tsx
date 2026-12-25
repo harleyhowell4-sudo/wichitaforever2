@@ -2,25 +2,13 @@ import { Form, useActionData, useNavigation } from "react-router";
 import Header from "../components/Header";
 import Footer from "../components/Footer";
 import { readLimitedFormData } from "../../workers/request-body";
+import { createPost, DuplicatePostError } from "../../workers/api/create-post";
 
 type ActionData = {
   success?: true;
   error?: string;
   title?: string;
 };
-
-function getApiError(data: unknown): string | undefined {
-  if (
-    data &&
-    typeof data === "object" &&
-    "error" in data &&
-    typeof data.error === "string"
-  ) {
-    return data.error;
-  }
-
-  return undefined;
-}
 
 function makeSlug(title: string) {
   return (
@@ -34,9 +22,10 @@ function makeSlug(title: string) {
 
 export async function action({
   request,
+  context,
 }: {
   request: Request;
-  context: any;
+  context: { cloudflare: { env: { DB: D1Database } } };
 }) {
   const formData = await readLimitedFormData(request);
 
@@ -54,40 +43,31 @@ export async function action({
   const slug = makeSlug(title);
 
   try {
-    const response = await fetch(new URL("/api/posts", request.url), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        title,
-        slug,
-        description,
-        content,
-        tags: category,
-        author: "Wichita Forever",
-        draft: 1,
-        published: 0,
-        featured: 0,
-      }),
+    await createPost(context.cloudflare.env.DB, {
+      title,
+      slug,
+      description,
+      content,
+      heroImage: null,
+      tags: category,
+      author: "Wichita Forever",
     });
-
-    if (!response.ok) {
-      const data: unknown = await response.json();
-      return {
-        error: getApiError(data) ?? "Failed to create post.",
-      } satisfies ActionData;
-    }
 
     return {
       success: true,
       title,
     } satisfies ActionData;
   } catch (error) {
+    if (error instanceof DuplicatePostError) {
+      return {
+        error: error.message,
+      } satisfies ActionData;
+    }
+
     console.error(error);
 
     return {
-      error: "Unable to connect to the post API.",
+      error: "Unable to save the post. Please try again.",
     } satisfies ActionData;
   }
 }

@@ -1,5 +1,6 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { hasValidAdminSession } from "../auth";
+import { createPost, DuplicatePostError } from "./create-post";
 
 type Bindings = {
   DB: D1Database;
@@ -241,63 +242,20 @@ posts.post("/api/posts", async (c) => {
     const tags = typeof body.tags === "string" ? body.tags : "";
     const author = typeof body.author === "string" ? body.author : "";
 
-    const existing = await c.env.DB.prepare(`
-      SELECT id
-      FROM posts
-      WHERE slug = ?
-    `)
-      .bind(slug)
-      .first();
-
-    if (existing) {
-      return c.json(
-        {
-          error: "A post with that slug already exists",
-        },
-        409,
-      );
-    }
-
-    const now = new Date().toISOString();
-
-    const result = await c.env.DB.prepare(`
-      INSERT INTO posts (
-        title,
-        slug,
-        description,
-        content,
-        hero_image,
-        tags,
-        author,
-        created_at,
-        updated_at,
-        draft,
-        published,
-        featured,
-        views
-      )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
-    `)
-      .bind(
-        title,
-        slug,
-        description,
-        content,
-        heroImage,
-        tags,
-        author,
-        now,
-        now,
-        1,
-        0,
-        0,
-      )
-      .run();
+    const id = await createPost(c.env.DB, {
+      title,
+      slug,
+      description,
+      content,
+      heroImage,
+      tags,
+      author,
+    });
 
     return c.json(
       {
         success: true,
-        id: result.meta.last_row_id,
+        id,
         message: "Post created successfully",
       },
       201,
@@ -307,6 +265,10 @@ posts.post("/api/posts", async (c) => {
 
     if (bodyError) {
       return bodyError;
+    }
+
+    if (error instanceof DuplicatePostError) {
+      return c.json({ error: error.message }, 409);
     }
 
     console.error(error);
